@@ -1,0 +1,10 @@
+name: shared
+release: ring0
+cloud: aws
+cluster: in-cluster
+region: eu-west-1
+residency: eu
+dedicated: false
+# Presence of infra creates an AWS stack for this tenant (see scripts/tenant-tfvars.sh).
+infra:
+  apiAllowedCidrs: ["203.0.113.0/24"] # replace with the real egress range before applying

@@ -1,0 +1,91 @@
+name: fleet-rollout
+
+# Production rollout order: shared (ring0), dedicated tenants in rings (ring1, ring2).
+# Rings run one at a time; a failed ring stops the rollout and its change is reverted.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: release-files
+  cancel-in-progress: false
+
+jobs:
+  rollout:
+    runs-on: ubuntu-latest
+    strategy:
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        ring: [0, 1, 2]
+    environment: ring${{ matrix.ring }}
+    env:
+      ARGOCD_SERVER: ${{ secrets.ARGOCD_SERVER }}
+      ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+      PROM_URL: ${{ secrets.PROMETHEUS_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read staging digest
+        id: src
+        run: |
+          echo "image=$(yq '.image.repository' deploy/releases/staging.yaml)" >> "$GITHUB_OUTPUT"
+          echo "digest=$(yq '.image.digest' deploy/releases/staging.yaml)" >> "$GITHUB_OUTPUT"
+
+      # Read-only role trusted for the ring environments; cosign needs registry access.
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ECR_READ_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: sigstore/cosign-installer@v3
+
+      - name: Verify signature
+        run: |
+          cosign verify "${{ steps.src.outputs.image }}@${{ steps.src.outputs.digest }}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp "^https://github.com/${{ github.repository }}/.github/workflows/build.yml@"
+
+      - name: Roll the ring
+        id: roll
+        run: |
+          yq -i '.image = load("deploy/releases/staging.yaml").image' deploy/releases/ring${{ matrix.ring }}.yaml
+          git config user.name "release-bot"
+          git config user.email "release-bot@users.noreply.github.com"
+          git add deploy/releases/ring${{ matrix.ring }}.yaml
+          if git commit -m "rollout(ring${{ matrix.ring }}): ${{ steps.src.outputs.digest }}"; then
+            git pull --rebase origin main
+            git push origin HEAD:main
+            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          else
+            echo "ring already at this digest"
+          fi
+
+      - name: Install argocd CLI
+        run: |
+          curl -fsSL -o argocd https://github.com/argoproj/argo-cd/releases/latest/download/argocd-linux-amd64
+          chmod +x argocd && sudo mv argocd /usr/local/bin/
+
+      # Argo Rollouts analysis inside each cluster performs the automatic rollback;
+      # here we only wait for health and re-check the SLO before moving on.
+      - name: Wait for ring health
+        run: argocd app wait -l release=ring${{ matrix.ring }} --health --sync --timeout 1800 --grpc-web
+
+      - name: SLO check
+        run: |
+          # Application name equals its namespace (app-<tenant>).
+          for ns in $(argocd app list -l release=ring${{ matrix.ring }} -o name --grpc-web | sed 's/^argocd\///'); do
+            scripts/check-slo.sh "$ns"
+          done
+
+      - name: Revert ring on failure
+        if: failure() && steps.roll.outputs.sha != ''
+        run: |
+          git pull --rebase origin main
+          git revert --no-edit ${{ steps.roll.outputs.sha }}
+          git push origin HEAD:main

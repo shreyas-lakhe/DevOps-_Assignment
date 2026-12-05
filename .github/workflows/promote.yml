@@ -1,0 +1,69 @@
+name: promote
+
+# Promote the same digest from one environment to the next. No rebuild.
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: Source release file
+        type: choice
+        options: [dev, staging]
+        required: true
+      to:
+        description: Target release file
+        type: choice
+        options: [staging, ring0]
+        required: true
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: release-files
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    # Required reviewers are configured on the GitHub environment.
+    environment: ${{ inputs.to }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read digest
+        id: src
+        run: |
+          echo "image=$(yq '.image.repository' deploy/releases/${{ inputs.from }}.yaml)" >> "$GITHUB_OUTPUT"
+          echo "digest=$(yq '.image.digest' deploy/releases/${{ inputs.from }}.yaml)" >> "$GITHUB_OUTPUT"
+
+      # Read-only role trusted for the staging and ring environments; cosign needs registry access.
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ECR_READ_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: sigstore/cosign-installer@v3
+
+      - name: Verify signature
+        run: |
+          cosign verify "${{ steps.src.outputs.image }}@${{ steps.src.outputs.digest }}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp "^https://github.com/${{ github.repository }}/.github/workflows/build.yml@"
+
+      - name: Metric gate on the source environment
+        env:
+          PROM_URL: ${{ secrets.PROMETHEUS_URL }}
+        run: scripts/check-slo.sh "app-${{ inputs.from }}"
+
+      - name: Record digest
+        run: |
+          yq -i '.image = load("deploy/releases/${{ inputs.from }}.yaml").image' deploy/releases/${{ inputs.to }}.yaml
+          git config user.name "release-bot"
+          git config user.email "release-bot@users.noreply.github.com"
+          git add deploy/releases/${{ inputs.to }}.yaml
+          git commit -m "promote(${{ inputs.to }}): ${{ steps.src.outputs.digest }}"
+          git pull --rebase origin main
+          git push origin HEAD:main

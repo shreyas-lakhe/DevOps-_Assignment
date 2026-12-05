@@ -1,0 +1,135 @@
+name: infra
+
+# Plan on PR; on merge, plan, wait for issue approval, then apply the same plan. Covers infra/provider/aws only;
+# infra/platform needs cluster access and is applied from an admin context.
+# One stack per tenants/*.yaml that has an infra section.
+on:
+  pull_request:
+    paths: ["infra/provider/aws/**", "tenants/**", "scripts/tenant-*.sh", ".github/workflows/infra.yml"]
+  push:
+    branches: [main]
+    paths: ["infra/provider/aws/**", "tenants/**", "scripts/tenant-*.sh", ".github/workflows/infra.yml"]
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  stacks:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        run: echo "list=$(scripts/tenant-stacks.sh)" >> "$GITHUB_OUTPUT"
+
+  plan:
+    needs: stacks
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: ${{ fromJSON(needs.stacks.outputs.list) }}
+    defaults:
+      run:
+        working-directory: infra/provider/aws
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Init
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="key=${{ matrix.stack }}/provider-aws.tfstate" \
+            -backend-config="region=${{ vars.AWS_REGION }}" \
+            -backend-config="use_lockfile=true" \
+            -backend-config="encrypt=true"
+
+      - name: Plan
+        run: |
+          ../../../scripts/tenant-tfvars.sh ${{ matrix.stack }} > stack.tfvars.json
+          terraform plan -input=false -lock-timeout=5m -var-file=stack.tfvars.json -out=tfplan
+
+      - name: Show plan
+        run: terraform show -no-color tfplan | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep plan for apply
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-${{ matrix.stack }}
+          path: infra/provider/aws/tfplan
+          retention-days: 1
+
+  # Opens an issue and blocks until an approver comments "approved" (or "denied").
+  approve:
+    if: github.event_name == 'push'
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      issues: write
+      contents: read
+    steps:
+      - uses: trstringer/manual-approval@v1
+        with:
+          secret: ${{ github.token }}
+          approvers: ${{ vars.INFRA_APPROVERS }}
+          minimum-approvals: 1
+          exclude-workflow-initiator-as-approver: true
+          issue-title: "Approve terraform apply for ${{ github.sha }}"
+          issue-body: |
+            Review the plan in the run summary, then comment `approved` to apply or `denied` to cancel.
+
+            Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            Commit: ${{ github.sha }}
+
+  apply:
+    if: github.event_name == 'push'
+    needs: [stacks, plan, approve]
+    runs-on: ubuntu-latest
+    # Needed for the OIDC claim the apply role trusts; the approval itself is the issue above.
+    environment: infra-apply
+    strategy:
+      max-parallel: 1
+      matrix:
+        stack: ${{ fromJSON(needs.stacks.outputs.list) }}
+    defaults:
+      run:
+        working-directory: infra/provider/aws
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: tfplan-${{ matrix.stack }}
+          path: infra/provider/aws
+
+      - name: Init
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="key=${{ matrix.stack }}/provider-aws.tfstate" \
+            -backend-config="region=${{ vars.AWS_REGION }}" \
+            -backend-config="use_lockfile=true" \
+            -backend-config="encrypt=true"
+
+      # Applies exactly the reviewed plan; fails if state changed since.
+      - name: Apply
+        run: terraform apply -input=false -lock-timeout=5m tfplan

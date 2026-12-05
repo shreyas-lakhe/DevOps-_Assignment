@@ -1,0 +1,77 @@
+image:
+  repository: ""
+  # Always promoted by digest (sha256:...); tags are never deployed.
+  digest: ""
+
+# Secret holding DB and Redis settings (synced by External Secrets on AWS).
+configSecretName: app-config
+
+tenant:
+  name: ""
+  dedicated: false
+
+# Error budget = 1 - availability target (99.9% shared, 99.95% dedicated).
+slo:
+  sharedErrorBudget: 0.001
+  dedicatedErrorBudget: 0.0005
+  p95LatencySeconds: 0.4
+
+prometheus:
+  address: http://monitoring-kube-prometheus-prometheus.monitoring.svc:9090
+
+api:
+  port: 8080
+  minReplicas: 3
+  maxReplicas: 30
+  cpuTargetUtilization: 60
+  resources:
+    requests: { cpu: 500m, memory: 512Mi }
+    limits: { memory: 512Mi }
+  nodeSelector: {}
+  terminationGracePeriodSeconds: 60
+  preStopSleepSeconds: 15
+  pdbMaxUnavailable: 1
+  # Replica-based canary; weights are approximate until a traffic router is added.
+  canary:
+    steps:
+      - setWeight: 5
+      - pause: { duration: 3m }
+      - setWeight: 25
+      - pause: { duration: 3m }
+      - setWeight: 50
+      - pause: { duration: 3m }
+
+worker:
+  minReplicas: 2
+  maxReplicas: 100
+  resources:
+    requests: { cpu: 500m, memory: 512Mi }
+    limits: { memory: 512Mi }
+  nodeSelector: {}
+  # Must exceed the longest job (60 s) plus drain time.
+  terminationGracePeriodSeconds: 90
+  pdbMaxUnavailable: 10%
+  # Rolling update; never kill more than this fraction at once.
+  maxUnavailable: 10%
+  maxSurge: 25%
+  queue:
+    redisAddress: redis.data.svc.cluster.local:6379
+    listName: jobs
+    # Target queued jobs per worker replica.
+    jobsPerReplica: "5"
+  scaleDownStabilizationSeconds: 300
+
+migration:
+  enabled: true
+  timeoutSeconds: 900
+
+# ASSUMPTION: standard metric names; verify against the app's /metrics.
+analysis:
+  errorRateMax: "0.01"
+  p95LatencySecondsMax: "0.4"
+  errorRateQuery: |
+    sum(rate(http_requests_total{namespace="NAMESPACE",pod=~".*-{{args.canary-hash}}-.*",status=~"5.."}[2m]))
+    /
+    sum(rate(http_requests_total{namespace="NAMESPACE",pod=~".*-{{args.canary-hash}}-.*"}[2m]))
+  p95LatencyQuery: |
+    histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{namespace="NAMESPACE",pod=~".*-{{args.canary-hash}}-.*"}[2m])))

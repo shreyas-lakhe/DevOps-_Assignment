@@ -1,0 +1,88 @@
+name: build
+
+# Build once, scan, sign, store in ECR. Only the digest is promoted afterwards.
+on:
+  push:
+    branches: [main]
+    paths: ["app/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: release-files
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Role trusted only for pushes from main; it can push to the one ECR repository.
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ECR_PUSH_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - id: meta
+        run: echo "image=${{ steps.ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      # ASSUMPTION: the black-box app source and Dockerfile live in app/.
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: app
+          push: true
+          tags: ${{ steps.meta.outputs.image }}:${{ github.sha }}
+          provenance: mode=max
+          sbom: true
+
+      - name: Scan by digest
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ steps.meta.outputs.image }}@${{ steps.build.outputs.digest }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+      # Signed only after the scan passes; the cluster admits signed digests only.
+      - uses: sigstore/cosign-installer@v3
+
+      # Tags are immutable, so a re-run on an already signed digest must not sign again.
+      - name: Sign by digest (keyless)
+        run: |
+          ref="${{ steps.meta.outputs.image }}@${{ steps.build.outputs.digest }}"
+          if cosign verify "$ref" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity-regexp "^https://github.com/${{ github.repository }}/.github/workflows/build.yml@" >/dev/null 2>&1; then
+            echo "already signed"
+          else
+            cosign sign --yes "$ref"
+          fi
+
+  release-dev:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Record digest for dev
+        run: |
+          yq -i '.image.repository = "${{ needs.build.outputs.image }}" | .image.digest = "${{ needs.build.outputs.digest }}"' deploy/releases/dev.yaml
+          git config user.name "release-bot"
+          git config user.email "release-bot@users.noreply.github.com"
+          git add deploy/releases/dev.yaml
+          git commit -m "release(dev): ${{ needs.build.outputs.digest }}"
+          git pull --rebase origin main
+          git push origin HEAD:main

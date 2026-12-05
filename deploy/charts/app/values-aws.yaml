@@ -1,0 +1,7 @@
+api:
+  nodeSelector:
+    workload: api
+
+worker:
+  nodeSelector:
+    workload: worker

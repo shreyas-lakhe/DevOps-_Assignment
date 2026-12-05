@@ -1,0 +1,7 @@
+name: staging
+release: staging
+cloud: aws
+cluster: in-cluster
+region: eu-west-1
+residency: eu
+dedicated: false
