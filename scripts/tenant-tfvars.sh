@@ -18,5 +18,8 @@ STACK="$stack" yq -o=json '{
   "name": strenv(STACK),
   "region": .region,
   "data_residency": .residency,
-  "api_allowed_cidrs": .infra.apiAllowedCidrs
+  "api_allowed_cidrs": .infra.apiAllowedCidrs,
+  "domain_name": .infra.domainName,
+  "hosted_zone_id": .infra.hostedZoneId,
+  "alb_dns_name": .infra.albDnsName
 }' "$file"

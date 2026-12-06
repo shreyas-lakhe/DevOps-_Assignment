@@ -64,6 +64,24 @@ variable "redis_transit_encryption" {
   default = false
 }
 
+variable "domain_name" {
+  type        = string
+  default     = null
+  description = "Public hostname for the API, e.g. api.acme.example.com. Enables the ACM certificate."
+}
+
+variable "hosted_zone_id" {
+  type        = string
+  default     = null
+  description = "Route 53 public hosted zone that contains domain_name."
+}
+
+variable "alb_dns_name" {
+  type        = string
+  default     = null
+  description = "DNS name of the ALB created by the Ingress. Set after the first apply to create the alias record."
+}
+
 variable "tags" {
   type    = map(string)
   default = {}

@@ -24,6 +24,12 @@ for f in tenants/*.yaml; do
   if [[ "$(yq '.infra != null' "$f")" == "true" ]]; then
     [[ "$(yq '.infra.apiAllowedCidrs | length' "$f")" -gt 0 ]] || fail "$f: infra.apiAllowedCidrs must not be empty"
     [[ "$(yq '.infra.apiAllowedCidrs[] | select(. == "0.0.0.0/0")' "$f")" == "" ]] || fail "$f: the Kubernetes API must not be open to 0.0.0.0/0"
+
+    domain=$(yq '.infra.domainName // ""' "$f")
+    zone=$(yq '.infra.hostedZoneId // ""' "$f")
+    alb=$(yq '.infra.albDnsName // ""' "$f")
+    [[ -z "$domain" && -z "$zone" ]] || [[ -n "$domain" && -n "$zone" ]] || fail "$f: infra.domainName and infra.hostedZoneId go together"
+    [[ -z "$alb" || -n "$domain" ]] || fail "$f: infra.albDnsName needs infra.domainName and infra.hostedZoneId"
   fi
   case "$residency" in
     eu) [[ "$region" == eu-* || "$region" == europe-* || "$region" == *europe ]] \

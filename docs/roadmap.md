@@ -15,6 +15,7 @@ Everything below is a plan. Status of the repository today is in the README.
 - Add Gateway API traffic routing so canary weights are exact at low replica counts.
 - Onboard the first dedicated tenants in ring1 from a single reviewed change; measure time to ready.
 - Automate registering a tenant cluster in Argo CD as part of the stack apply.
+- Verify the public endpoint on a real cluster (ACM discovery, Auto Mode annotations) and automate the Route 53 alias step so `albDnsName` need not be added by hand.
 - Per-tenant Grafana dashboards, SLO reporting, on-call rotation and runbook drills.
 - Tighten IAM: scope the CI apply role down from administrator; add Kyverno policies beyond image signing.
 

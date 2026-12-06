@@ -10,3 +10,8 @@ residency: eu
 dedicated: true
 infra:
   apiAllowedCidrs: ["203.0.113.0/24"]
+  # Optional: public hostname and its Route 53 zone; creates the ACM certificate.
+  # domainName: api.acme.example.com
+  # hostedZoneId: Z0123456789ABCDEFGHIJ
+  # Second change, after the app is deployed: the address shown on the Ingress, to create the alias record.
+  # albDnsName: k8s-example-1234567890.eu-west-1.elb.amazonaws.com

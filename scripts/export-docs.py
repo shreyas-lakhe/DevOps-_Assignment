@@ -15,7 +15,7 @@ DOCS = ROOT / "docs"
 PAGE_W, PAGE_H, MARGIN = 11906, 16838, 800  # A4 in twips
 TEXT_W = PAGE_W - 2 * MARGIN
 IMG_W = TEXT_W * 635  # twips to EMU
-IMG_H = IMG_W * 700 // 1200
+IMG_H = IMG_W * 880 // 1200  # matches the canvas in build-diagram.py
 
 NS = (
     'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
@@ -150,7 +150,10 @@ def convert(md: str) -> str:
     out, lines, i = [], md.splitlines(), 0
     while i < len(lines):
         line = lines[i]
-        if line.startswith("```"):
+        if line.startswith("!["):
+            out.append(image())
+            i += 1
+        elif line.startswith("```"):
             lang = line[3:].strip()
             i += 1
             block = []

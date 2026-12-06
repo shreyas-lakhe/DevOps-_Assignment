@@ -28,6 +28,8 @@ Staging (one small stack: single NAT, single-AZ database, small cache): about 50
 
 **Account-level, per region (not per stack):** one ECR repository shared by all tenants in the region. Storage at about $0.10 per GB-month, an assumed 500 MB image and about 30 builds kept (90 artifacts with signatures) is about 2 per region; pulls from nodes in the same region are free. Optional: a customer-managed KMS key (about 1) and cross-region replication for DR (about 2 plus about $0.02 per GB transferred). Fleet totals below move by a few dollars at most, so they are left unrounded.
 
+**DNS and TLS (optional, per stack):** ACM public certificates are free and renew automatically. Route 53 records for the stack's hostname cost about $0.40 per million queries, and alias records to the ALB are free; the hosted zone (about $0.50 per month) already exists and is shared. Together well under 1 per stack. The ALB itself is the Load balancer line above, so the fleet totals do not change.
+
 ## Peak month uplift (four hours a day)
 
 | Item | Shared | Dedicated |
