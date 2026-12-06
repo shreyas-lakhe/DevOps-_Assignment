@@ -7,3 +7,6 @@ backend.hcl
 crash.log
 kubeconfig*
 *.kubeconfig
+
+__pycache__/
+*.pyc

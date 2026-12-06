@@ -16,6 +16,15 @@ slo:
   dedicatedErrorBudget: 0.0005
   p95LatencySeconds: 0.4
 
+# Public entry point. The ApplicationSet sets enabled and host from the tenant file's
+# infra.domainName. certificateArn is optional: without it the load balancer discovers the
+# ACM certificate by host (infra/provider/aws/acm.tf, output api_certificate_arn).
+ingress:
+  enabled: false
+  className: alb
+  host: ""
+  certificateArn: ""
+
 prometheus:
   address: http://monitoring-kube-prometheus-prometheus.monitoring.svc:9090
 

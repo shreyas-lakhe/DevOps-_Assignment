@@ -36,6 +36,7 @@ this must be accepted or solved in the app, which we cannot change.
 - New `infra/provider/azure` with the same outputs contract as `provider/aws` (network, AKS, Postgres, Redis, secrets).
 - `values-azure.yaml` for node selectors and storage classes; Auto Mode pools do not exist on AKS, so autoscaling uses the AKS autoscaler (or Karpenter on Azure).
 - Workload identity replaces Pod Identity; a CI workflow with federated credentials replaces the AWS OIDC roles.
+- DNS and TLS: Azure DNS and an Azure-managed certificate (or a Front Door managed certificate) replace Route 53 and ACM.
 - Registry: an Azure Container Registry in each Azure region; the build pushes the same signed digest to ECR and ACR, and the Kyverno policy lists both registries.
 - Prometheus rules, canary, Kyverno signing policy and the tenant ApplicationSet are unchanged.
 

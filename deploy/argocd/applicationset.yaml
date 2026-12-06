@@ -33,6 +33,12 @@ spec:
               forceString: true
             - name: tenant.dedicated
               value: "{{.dedicated}}"
+            # dig returns the default when the tenant has no infra section or no domain.
+            - name: ingress.host
+              value: '{{ dig "infra" "domainName" "" . }}'
+              forceString: true
+            - name: ingress.enabled
+              value: '{{ if dig "infra" "domainName" "" . }}true{{ else }}false{{ end }}'
           valueFiles:
             - values.yaml
             - "values-{{.cloud}}.yaml"

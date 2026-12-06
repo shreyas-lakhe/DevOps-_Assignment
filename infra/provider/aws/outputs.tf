@@ -31,6 +31,11 @@ output "auto_mode_manifests" {
   })
 }
 
+output "api_certificate_arn" {
+  description = "Validated ACM certificate for the Ingress annotation; null without a domain."
+  value       = local.dns_enabled ? aws_acm_certificate_validation.api[0].certificate_arn : null
+}
+
 output "argocd_server_url" {
   value = module.argocd_capability.argocd_server_url
 }
