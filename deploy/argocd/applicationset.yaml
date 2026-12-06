@@ -1,0 +1,48 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: app
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    # One Application per tenants/*.yaml; adding a file adds a tenant.
+    - git:
+        repoURL: https://github.com/REPLACE_ORG/DevOps-_Assignment.git
+        revision: main
+        files:
+          - path: tenants/*.yaml
+  template:
+    metadata:
+      name: "app-{{.name}}"
+      labels:
+        release: "{{.release}}"
+        residency: "{{.residency}}"
+    spec:
+      project: default
+      source:
+        repoURL: https://github.com/REPLACE_ORG/DevOps-_Assignment.git
+        targetRevision: main
+        path: deploy/charts/app
+        helm:
+          releaseName: app
+          parameters:
+            - name: tenant.name
+              value: "{{.name}}"
+              forceString: true
+            - name: tenant.dedicated
+              value: "{{.dedicated}}"
+          valueFiles:
+            - values.yaml
+            - "values-{{.cloud}}.yaml"
+            - "../../releases/{{.release}}.yaml"
+      destination:
+        name: "{{.cluster}}"
+        namespace: "app-{{.name}}"
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true

@@ -1,0 +1,9 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.example.tfvars
+backend.hcl
+crash.log
+kubeconfig*
+*.kubeconfig

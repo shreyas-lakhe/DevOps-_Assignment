@@ -1,0 +1,82 @@
+apiVersion: eks.amazonaws.com/v1
+kind: NodeClass
+metadata:
+  name: app
+spec:
+  role: ${node_role}
+  # Large private subnets, not the control-plane subnets.
+  subnetSelectorTerms:
+    - tags:
+        kubernetes.io/role/internal-elb: "1"
+  securityGroupSelectorTerms:
+    - id: ${cluster_sg_id}
+---
+# API: on-demand only, latency-sensitive.
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: api
+spec:
+  template:
+    metadata:
+      labels:
+        workload: api
+    spec:
+      nodeClassRef:
+        group: eks.amazonaws.com
+        kind: NodeClass
+        name: app
+      requirements:
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand"]
+        - key: eks.amazonaws.com/instance-category
+          operator: In
+          values: ["c", "m"]
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["amd64"]
+      expireAfter: 336h
+      terminationGracePeriod: 5m
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 5m
+    budgets:
+      - nodes: "10%"
+  limits:
+    cpu: "200"
+---
+# Worker: Spot allowed; jobs are retried and the worker drains on SIGTERM (up to 60s jobs).
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: worker
+spec:
+  template:
+    metadata:
+      labels:
+        workload: worker
+    spec:
+      nodeClassRef:
+        group: eks.amazonaws.com
+        kind: NodeClass
+        name: app
+      requirements:
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["spot", "on-demand"]
+        - key: eks.amazonaws.com/instance-category
+          operator: In
+          values: ["c", "m"]
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["amd64"]
+      expireAfter: 336h
+      terminationGracePeriod: 5m
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 10m
+    budgets:
+      - nodes: "1"
+  limits:
+    cpu: "400"

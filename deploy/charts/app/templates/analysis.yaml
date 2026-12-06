@@ -1,0 +1,26 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: {{ .Release.Name }}-api-slo
+spec:
+  args:
+    - name: canary-hash
+  metrics:
+    - name: error-rate
+      interval: 30s
+      failureLimit: 2
+      successCondition: isNaN(result[0]) || result[0] < {{ .Values.analysis.errorRateMax }}
+      provider:
+        prometheus:
+          address: {{ .Values.prometheus.address }}
+          query: |
+            {{- .Values.analysis.errorRateQuery | replace "NAMESPACE" .Release.Namespace | nindent 12 }}
+    - name: p95-latency
+      interval: 30s
+      failureLimit: 2
+      successCondition: isNaN(result[0]) || result[0] < {{ .Values.analysis.p95LatencySecondsMax }}
+      provider:
+        prometheus:
+          address: {{ .Values.prometheus.address }}
+          query: |
+            {{- .Values.analysis.p95LatencyQuery | replace "NAMESPACE" .Release.Namespace | nindent 12 }}

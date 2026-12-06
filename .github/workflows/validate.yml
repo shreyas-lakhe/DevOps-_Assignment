@@ -1,0 +1,39 @@
+name: validate
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        dir: [infra/bootstrap/state, infra/provider/aws, infra/provider/kind, infra/platform]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -recursive
+        working-directory: ${{ matrix.dir }}
+      - run: terraform init -backend=false -input=false
+        working-directory: ${{ matrix.dir }}
+      - run: terraform validate
+        working-directory: ${{ matrix.dir }}
+
+  chart-and-tenants:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint and render chart
+        run: |
+          for v in values-aws.yaml values-kind.yaml; do
+            helm lint deploy/charts/app -f deploy/charts/app/$v \
+              --set image.repository=123456789012.dkr.ecr.eu-west-1.amazonaws.com/devops-assignment/app --set image.digest=sha256:$(printf '0%.0s' {1..64})
+          done
+      - name: Validate tenants (EU data stays in the EU)
+        run: scripts/validate-tenants.sh
+
+      - name: Shell scripts
+        run: shellcheck scripts/*.sh

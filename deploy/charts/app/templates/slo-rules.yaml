@@ -1,0 +1,107 @@
+{{- $ns := .Release.Namespace }}
+{{- $tenant := default .Release.Namespace .Values.tenant.name }}
+{{- $budget := ternary .Values.slo.dedicatedErrorBudget .Values.slo.sharedErrorBudget .Values.tenant.dedicated }}
+# ASSUMPTION: the app exposes http_requests_total{status} and http_request_duration_seconds_bucket.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ .Release.Name }}-slo
+  labels:
+    {{- include "app.labels" . | nindent 4 }}
+spec:
+  groups:
+    - name: {{ .Release.Name }}-slo-recording
+      rules:
+        {{- range $w := list "5m" "30m" "1h" "6h" "3d" }}
+        - record: app:http_error_ratio:rate{{ $w }}
+          expr: |
+            sum(rate(http_requests_total{namespace="{{ $ns }}",status=~"5.."}[{{ $w }}]))
+            /
+            sum(rate(http_requests_total{namespace="{{ $ns }}"}[{{ $w }}]))
+          labels:
+            tenant: {{ $tenant | quote }}
+        {{- end }}
+    - name: {{ .Release.Name }}-slo-alerts
+      rules:
+        # Multi-window burn rates against the tenant's error budget.
+        - alert: SLOFastBurn
+          expr: |
+            app:http_error_ratio:rate1h{tenant="{{ $tenant }}"} > (14.4 * {{ $budget }})
+            and
+            app:http_error_ratio:rate5m{tenant="{{ $tenant }}"} > (14.4 * {{ $budget }})
+          for: 2m
+          labels:
+            severity: critical
+            tenant: {{ $tenant | quote }}
+          annotations:
+            summary: Error budget burning 14x too fast (2% of a 30-day budget per hour)
+            runbook: docs/runbooks/slo-burn.md
+        - alert: SLOSlowBurn
+          expr: |
+            app:http_error_ratio:rate6h{tenant="{{ $tenant }}"} > (6 * {{ $budget }})
+            and
+            app:http_error_ratio:rate30m{tenant="{{ $tenant }}"} > (6 * {{ $budget }})
+          for: 15m
+          labels:
+            severity: critical
+            tenant: {{ $tenant | quote }}
+          annotations:
+            summary: Error budget burning 6x too fast
+            runbook: docs/runbooks/slo-burn.md
+        - alert: SLOBudgetLeak
+          expr: |
+            app:http_error_ratio:rate3d{tenant="{{ $tenant }}"} > {{ $budget }}
+            and
+            app:http_error_ratio:rate6h{tenant="{{ $tenant }}"} > {{ $budget }}
+          for: 1h
+          labels:
+            severity: warning
+            tenant: {{ $tenant | quote }}
+          annotations:
+            summary: Error budget slowly depleting
+            runbook: docs/runbooks/slo-burn.md
+        - alert: P95LatencyHigh
+          expr: |
+            histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{namespace="{{ $ns }}"}[5m]))) > {{ .Values.slo.p95LatencySeconds }}
+          for: 10m
+          labels:
+            severity: warning
+            tenant: {{ $tenant | quote }}
+          annotations:
+            summary: p95 latency above the 400 ms target
+            runbook: docs/runbooks/latency.md
+        # Workers at max replicas means the queue can outgrow capacity.
+        - alert: WorkerAtMaxReplicas
+          expr: |
+            kube_horizontalpodautoscaler_status_current_replicas{namespace="{{ $ns }}",horizontalpodautoscaler="keda-hpa-{{ .Release.Name }}-worker"}
+            >=
+            kube_horizontalpodautoscaler_spec_max_replicas{namespace="{{ $ns }}",horizontalpodautoscaler="keda-hpa-{{ .Release.Name }}-worker"}
+          for: 10m
+          labels:
+            severity: warning
+            tenant: {{ $tenant | quote }}
+          annotations:
+            summary: Worker autoscaler is at its ceiling; jobs may back up
+            runbook: docs/runbooks/queue-backlog.md
+        # A failed canary is rolled back automatically but must be looked at.
+        - alert: RolloutDegraded
+          expr: rollout_info{namespace="{{ $ns }}",phase="Degraded"} == 1
+          for: 2m
+          labels:
+            severity: warning
+            tenant: {{ $tenant | quote }}
+          annotations:
+            summary: Rollout aborted or degraded; the previous version is serving
+            runbook: docs/runbooks/failed-rollout.md
+{{- if .Values.tenant.dedicated }}
+        # Dedicated tenants have a tighter target (99.95%), so page sooner on any sustained errors.
+        - alert: DedicatedErrorsSustained
+          expr: app:http_error_ratio:rate5m{tenant="{{ $tenant }}"} > {{ $budget }}
+          for: 15m
+          labels:
+            severity: warning
+            tenant: {{ $tenant | quote }}
+          annotations:
+            summary: Sustained errors above the dedicated error budget
+            runbook: docs/runbooks/slo-burn.md
+{{- end }}

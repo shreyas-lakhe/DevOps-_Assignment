@@ -1,0 +1,69 @@
+name: drift
+
+on:
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+  issues: write
+
+env:
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  stacks:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        run: echo "list=$(scripts/tenant-stacks.sh)" >> "$GITHUB_OUTPUT"
+
+  detect:
+    needs: stacks
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: ${{ fromJSON(needs.stacks.outputs.list) }}
+    defaults:
+      run:
+        working-directory: infra/provider/aws
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Init
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="key=${{ matrix.stack }}/provider-aws.tfstate" \
+            -backend-config="region=${{ vars.AWS_REGION }}" \
+            -backend-config="use_lockfile=true" \
+            -backend-config="encrypt=true"
+
+      # Exit code 2 means the live infrastructure differs from the code.
+      - name: Plan for drift
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          ../../../scripts/tenant-tfvars.sh ${{ matrix.stack }} > stack.tfvars.json
+          terraform plan -input=false -lock=false -detailed-exitcode -var-file=stack.tfvars.json -no-color | tee plan.txt
+          code=${PIPESTATUS[0]}
+          set -e
+          if [ "$code" -eq 2 ]; then
+            gh issue create --title "Infra drift detected: ${{ matrix.stack }}" \
+              --body "The nightly plan for **${{ matrix.stack }}** is not empty. Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            exit 1
+          fi
+          exit "$code"

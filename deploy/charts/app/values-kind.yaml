@@ -1,0 +1,16 @@
+api:
+  minReplicas: 2
+  maxReplicas: 6
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 256Mi }
+
+worker:
+  minReplicas: 1
+  maxReplicas: 6
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 256Mi }
+
+prometheus:
+  address: http://monitoring-kube-prometheus-prometheus.monitoring.svc:9090

@@ -1,0 +1,12 @@
+# Copy to tenants/<name>.yaml (the name must match the file name) and open a PR.
+# release: ring1 (early adopters) or ring2 (everyone else).
+# cluster: the Argo CD cluster name of this tenant's stack.
+name: acme
+release: ring1
+cloud: aws
+cluster: tenant-acme
+region: eu-west-1
+residency: eu
+dedicated: true
+infra:
+  apiAllowedCidrs: ["203.0.113.0/24"]
