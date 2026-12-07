@@ -18,13 +18,14 @@ Nothing in this repository has been applied or executed. The only check run is `
 ## Layout
 
 ```
+tf_backend/           CloudFormation (JSON): Terraform state bucket and deploy role for a fresh AWS account   WRITTEN (not deployed)
 infra/
   bootstrap/state/    State bucket, ECR repository and GitHub OIDC CI roles (plan, apply, ECR push, ECR read)   WRITTEN
   provider/aws/       VPC, EKS Auto Mode, RDS, ElastiCache, Secrets, Pod Identity, alarms, optional ACM certificate and Route 53 records, optional managed Argo CD   WRITTEN (fmt only)
   provider/kind/      kind cluster with local Postgres and Redis   WRITTEN
-  platform/           Argo CD, Rollouts, KEDA, External Secrets, Kyverno, Prometheus, Alertmanager routing   WRITTEN
+  platform/           Argo CD, KEDA, External Secrets, Kyverno, Prometheus, Alertmanager routing   WRITTEN
 deploy/
-  charts/app/         API canary, worker, KEDA scaling, PDBs, migration hook, SLO rules, optional ALB Ingress   WRITTEN
+  charts/app/         API and worker rolling updates, KEDA scaling, PDBs, migration hook, SLO rules, optional ALB Ingress   WRITTEN
   argocd/             Root app and ApplicationSet (one app per tenant file)   WRITTEN
   releases/           Image digest per environment and ring   WRITTEN
   policies/           Kyverno: admit signed images only   WRITTEN
@@ -43,10 +44,14 @@ Not written yet: evidence (rollback, 15x run, restore test), which needs the sta
 - `provider/*` exposes the same outputs (database host, Redis endpoint, kubeconfig, secret ARNs).
   `platform/` and `deploy/` use only those, so they are identical on AWS and kind.
 - Build once, scan, sign. Only the image digest is promoted: dev, staging, ring0 (shared), ring1 and ring2 (dedicated tenants).
-  A failed ring stops the rollout and its change is reverted. Argo Rollouts aborts a bad canary on its own.
+  A failed ring stops the rollout and its change is reverted. Pods are replaced by a rolling update; the pipeline waits for health, checks the SLO and reverts on failure.
 - Images live in one ECR repository per region (immutable tags, scan on push). Nodes pull with their IAM role, so there are no pull secrets;
   Kyverno verifies signatures in ECR using its own Pod Identity role (`provider/aws/ecr-access.tf`).
 - GitOps pull: Argo CD applies `deploy/charts/app` for each file in `tenants/`.
+- Tags: every AWS stack tags all resources with `project`, `stack`, `data_residency` and `managed_by` (provider default tags), plus the tags in `infra.tags` of the tenant file.
+  `cost_center`, `owner` and `environment` are required there (checked by `validate-tenants.sh` and by a Terraform variable validation); other keys are allowed.
+  The Auto Mode node class and ingress class repeat them for nodes and load balancers, which default tags do not reach (unverified field names).
+  To use them in Cost Explorer, activate them once as cost allocation tags in Billing; this is not automated.
 
 ## Quick start
 
@@ -90,6 +95,29 @@ Set `domainName` and `hostedZoneId` under `infra:` in the tenant file. Without b
 - Unverified: ACM discovery by host, every `alb.ingress.kubernetes.io` annotation under Auto Mode, and the `dig` template function in the ApplicationSet.
   If the certificate is not picked up, set `ingress.certificateArn` explicitly.
 
+## Optional: bootstrap an AWS account with CloudFormation
+
+`tf_backend/terraform-bootstrap.json` creates the Terraform state bucket (versioned, encrypted, private, TLS only, kept if the stack is deleted)
+and a `terraform-deployer` role, from an administrator session and with no Terraform needed. Status: WRITTEN, never deployed or linted.
+
+```
+aws cloudformation deploy --region eu-west-1 --stack-name terraform-bootstrap --capabilities CAPABILITY_NAMED_IAM \
+  --template-file tf_backend/terraform-bootstrap.json \
+  --parameter-overrides StateBucketName=<unique-name> GitHubRepository=<owner/repo> TrustedPrincipalArn=<your-admin-role-arn> \
+  CostCenterTag=<code> OwnerTag=<team>
+aws cloudformation describe-stacks --stack-name terraform-bootstrap --query "Stacks[0].Outputs"
+```
+
+- The role can be assumed by jobs of one GitHub environment (`infra-apply`, with required reviewers) and, optionally, by one IAM principal such as your SSO role.
+  At least one of the two is required. Set `GitHubOidcProviderArn` if the account already has a GitHub OIDC provider.
+- Its policy is scoped by service (EC2, EKS, RDS, ElastiCache, Secrets Manager, KMS, logs, CloudWatch, SNS, ACM, Route 53, ECR, IAM roles and policies), not by resource.
+  It cannot create IAM users or access keys, change its own role or policy, or alter the state bucket. The list was written from the stacks and is unverified:
+  a first apply may need more permissions (for example for the optional managed Argo CD capability).
+- Use the bucket name for `terraform init -backend-config="bucket=..."`; the template outputs a ready command. Locking uses `use_lockfile`, so no DynamoDB table is needed.
+- The bucket, OIDC provider and role carry `project`, `cost_center`, `owner`, `environment` (parameters `ProjectTag`, `CostCenterTag`, `OwnerTag`, `EnvironmentTag`) and `managed_by` tags, matching the Terraform stacks. The bucket policy and the managed policy cannot be tagged;
+  add `--tags team=<name>` to `aws cloudformation deploy` to put more tags on the stack and on every resource that supports them.
+- It does not create the ECR repository, the ECR or plan roles, or the OIDC roles of `infra/bootstrap/state`; use that stack for those.
+
 ## Optional: managed Argo CD on AWS
 
 Needs IAM Identity Center. Set `enable_argocd_capability`, `idc_instance_arn` and `argocd_admin_group_id` in the tenant stack,
@@ -119,7 +147,7 @@ Without the variable, alerts fire but nothing is sent. CloudWatch alarms for RDS
 - The same image runs as a worker with the argument `worker`; the app source and Dockerfile are in `app/`.
 - Redis does not need TLS (`redis_transit_encryption` is false); the queue is a Redis list named `jobs`.
 - Migrations are expand-only so the old version keeps working during a rollout; breaking ones need a two-release split.
-- Rollouts, KEDA and Kyverno chart value names and the `rollout_info` metric were written from memory.
+- Kyverno and KEDA chart value names and the `kube_deployment_status_condition` metric were written from memory.
 - Kyverno's ECR support (`imageRegistryCredentials.helpers: [AWS]`) and the admission controller service account name `kyverno-admission-controller` are unverified.
 - The `dev` tenant runs on kind, whose nodes cannot pull from ECR without credentials: use `kind load docker-image` or an ECR pull secret there.
 - The Ingress annotations target the AWS load balancer integration; some may not apply under EKS Auto Mode, and the IngressClassParams fields used are from memory.
@@ -134,6 +162,7 @@ Without the variable, alerts fire but nothing is sent. CloudWatch alarms for RDS
 
 ## Known risks
 
-- Canary weights are replica-based, so 5% is approximate at low replica counts until a traffic router is added.
+- Rolling updates have no per-step metric gate inside a cluster: a bad release can reach every pod of a tenant before the pipeline's SLO check reverts it.
+  Blast radius is limited by the rings (shared first, then ring1, ring2), not by traffic weights. A canary stage is on the roadmap.
 - The CI apply role is administrator; scope it down before real use.
 - Queue contents are not replicated across regions.

@@ -28,6 +28,10 @@ jobs:
     runs-on: ubuntu-latest
     # Required reviewers are configured on the GitHub environment.
     environment: ${{ inputs.to }}
+    env:
+      ARGOCD_SERVER: ${{ secrets.ARGOCD_SERVER }}
+      ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+      PROM_URL: ${{ secrets.PROMETHEUS_URL }}
     steps:
       - uses: actions/checkout@v4
 
@@ -59,6 +63,7 @@ jobs:
         run: scripts/check-slo.sh "app-${{ inputs.from }}"
 
       - name: Record digest
+        id: record
         run: |
           yq -i '.image = load("deploy/releases/${{ inputs.from }}.yaml").image' deploy/releases/${{ inputs.to }}.yaml
           git config user.name "release-bot"
@@ -66,4 +71,32 @@ jobs:
           git add deploy/releases/${{ inputs.to }}.yaml
           git commit -m "promote(${{ inputs.to }}): ${{ steps.src.outputs.digest }}"
           git pull --rebase origin main
+          git push origin HEAD:main
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Install argocd CLI
+        run: |
+          curl -fsSL -o argocd https://github.com/argoproj/argo-cd/releases/latest/download/argocd-linux-amd64
+          chmod +x argocd && sudo mv argocd /usr/local/bin/
+
+      # The Deployment rolls pods gradually and stalls (old pods keep serving) if new pods are not ready.
+      - name: Wait for target health
+        run: argocd app wait -l release=${{ inputs.to }} --health --sync --timeout 1800 --grpc-web
+
+      - name: Soak
+        run: sleep 300
+
+      - name: SLO check on the target
+        env:
+          WINDOW: 5m
+        run: |
+          for ns in $(argocd app list -l release=${{ inputs.to }} -o name --grpc-web | sed 's/^argocd\///'); do
+            scripts/check-slo.sh "$ns"
+          done
+
+      - name: Revert on failure
+        if: failure() && steps.record.outputs.sha != ''
+        run: |
+          git pull --rebase origin main
+          git revert --no-edit ${{ steps.record.outputs.sha }}
           git push origin HEAD:main

@@ -83,15 +83,16 @@ spec:
           annotations:
             summary: Worker autoscaler is at its ceiling; jobs may back up
             runbook: docs/runbooks/queue-backlog.md
-        # A failed canary is rolled back automatically but must be looked at.
+        # A stuck rollout keeps the old pods serving but must be looked at; the pipeline reverts it.
         - alert: RolloutDegraded
-          expr: rollout_info{namespace="{{ $ns }}",phase="Degraded"} == 1
+          expr: |
+            kube_deployment_status_condition{namespace="{{ $ns }}",deployment=~"{{ .Release.Name }}-(api|worker)",condition="Progressing",status="false"} == 1
           for: 2m
           labels:
             severity: warning
             tenant: {{ $tenant | quote }}
           annotations:
-            summary: Rollout aborted or degraded; the previous version is serving
+            summary: Rollout is stuck; new pods are not becoming ready and the previous version is serving
             runbook: docs/runbooks/failed-rollout.md
 {{- if .Values.tenant.dedicated }}
         # Dedicated tenants have a tighter target (99.95%), so page sooner on any sustained errors.

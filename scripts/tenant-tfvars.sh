@@ -21,5 +21,6 @@ STACK="$stack" yq -o=json '{
   "api_allowed_cidrs": .infra.apiAllowedCidrs,
   "domain_name": .infra.domainName,
   "hosted_zone_id": .infra.hostedZoneId,
-  "alb_dns_name": .infra.albDnsName
+  "alb_dns_name": .infra.albDnsName,
+  "tags": .infra.tags
 }' "$file"

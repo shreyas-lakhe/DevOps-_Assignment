@@ -15,3 +15,8 @@ infra:
   # hostedZoneId: Z0123456789ABCDEFGHIJ
   # Second change, after the app is deployed: the address shown on the Ingress, to create the alias record.
   # albDnsName: k8s-example-1234567890.eu-west-1.elb.amazonaws.com
+  # Required tags on every AWS resource of this stack (cost allocation and ownership); more keys are allowed.
+  tags:
+    cost_center: "REPLACE-ME"
+    owner: team-acme
+    environment: production

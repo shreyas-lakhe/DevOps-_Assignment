@@ -38,7 +38,7 @@ this must be accepted or solved in the app, which we cannot change.
 - Workload identity replaces Pod Identity; a CI workflow with federated credentials replaces the AWS OIDC roles.
 - DNS and TLS: Azure DNS and an Azure-managed certificate (or a Front Door managed certificate) replace Route 53 and ACM.
 - Registry: an Azure Container Registry in each Azure region; the build pushes the same signed digest to ECR and ACR, and the Kyverno policy lists both registries.
-- Prometheus rules, canary, Kyverno signing policy and the tenant ApplicationSet are unchanged.
+- Prometheus rules, rolling update settings, Kyverno signing policy and the tenant ApplicationSet are unchanged.
 
 ## Risks
 

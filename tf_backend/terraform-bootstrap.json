@@ -1,0 +1,374 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Bootstrap for the Terraform stacks: a versioned, encrypted S3 bucket for remote state and an IAM role that can deploy the infrastructure. Deploy it once, in the same region as the stacks, from an administrator session. Never deployed or linted yet.",
+  "Parameters": {
+    "StateBucketName": {
+      "Type": "String",
+      "Description": "Globally unique name for the Terraform state bucket.",
+      "AllowedPattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$",
+      "ConstraintDescription": "3 to 63 lowercase letters, digits, dots or hyphens."
+    },
+    "DeployRoleName": {
+      "Type": "String",
+      "Default": "terraform-deployer",
+      "Description": "Name of the IAM role that runs terraform plan and apply.",
+      "AllowedPattern": "^[A-Za-z0-9+=,.@_-]{1,48}$"
+    },
+    "GitHubRepository": {
+      "Type": "String",
+      "Default": "",
+      "Description": "owner/repo allowed to assume the role from the approval environment below. Empty skips GitHub trust.",
+      "AllowedPattern": "^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?$"
+    },
+    "GitHubEnvironment": {
+      "Type": "String",
+      "Default": "infra-apply",
+      "Description": "GitHub environment (with required reviewers) whose jobs may assume the role."
+    },
+    "GitHubOidcProviderArn": {
+      "Type": "String",
+      "Default": "",
+      "Description": "ARN of an existing GitHub OIDC provider in this account. Leave empty to create one (an account can have only one)."
+    },
+    "TrustedPrincipalArn": {
+      "Type": "String",
+      "Default": "",
+      "Description": "ARN of an IAM role or user (for example your SSO administrator role) allowed to assume the deploy role from a laptop. Empty skips."
+    },
+    "StateNoncurrentVersionDays": {
+      "Type": "Number",
+      "Default": 90,
+      "MinValue": 1,
+      "Description": "Days to keep old versions of state files."
+    },
+    "ProjectTag": {
+      "Type": "String",
+      "Default": "devops-assignment",
+      "Description": "Value of the project tag on every resource that supports tags (the managed policy does not)."
+    },
+    "CostCenterTag": {
+      "Type": "String",
+      "MinLength": 1,
+      "Description": "Value of the cost_center tag."
+    },
+    "OwnerTag": {
+      "Type": "String",
+      "MinLength": 1,
+      "Description": "Value of the owner tag: the team or person accountable for these resources."
+    },
+    "EnvironmentTag": {
+      "Type": "String",
+      "Default": "production",
+      "Description": "Value of the environment tag."
+    }
+  },
+  "Rules": {
+    "TrustRequired": {
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Or": [
+              { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "GitHubRepository" }, ""] }] },
+              { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "TrustedPrincipalArn" }, ""] }] }
+            ]
+          },
+          "AssertDescription": "Set GitHubRepository, TrustedPrincipalArn or both, otherwise nobody can assume the deploy role."
+        }
+      ]
+    }
+  },
+  "Conditions": {
+    "UseGitHub": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "GitHubRepository" }, ""] }] },
+    "CreateOidcProvider": {
+      "Fn::And": [
+        { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "GitHubRepository" }, ""] }] },
+        { "Fn::Equals": [{ "Ref": "GitHubOidcProviderArn" }, ""] }
+      ]
+    },
+    "UseTrustedPrincipal": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "TrustedPrincipalArn" }, ""] }] }
+  },
+  "Resources": {
+    "StateBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "BucketName": { "Ref": "StateBucketName" },
+        "VersioningConfiguration": { "Status": "Enabled" },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "BucketKeyEnabled": true,
+              "ServerSideEncryptionByDefault": { "SSEAlgorithm": "aws:kms" }
+            }
+          ]
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "OwnershipControls": { "Rules": [{ "ObjectOwnership": "BucketOwnerEnforced" }] },
+        "LifecycleConfiguration": {
+          "Rules": [
+            {
+              "Id": "expire-old-state-versions",
+              "Status": "Enabled",
+              "NoncurrentVersionExpiration": { "NoncurrentDays": { "Ref": "StateNoncurrentVersionDays" } },
+              "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 7 }
+            }
+          ]
+        },
+        "Tags": [
+          { "Key": "project", "Value": { "Ref": "ProjectTag" } },
+          { "Key": "cost_center", "Value": { "Ref": "CostCenterTag" } },
+          { "Key": "owner", "Value": { "Ref": "OwnerTag" } },
+          { "Key": "environment", "Value": { "Ref": "EnvironmentTag" } },
+          { "Key": "managed_by", "Value": "cloudformation" },
+          { "Key": "purpose", "Value": "terraform-state" }
+        ]
+      }
+    },
+    "StateBucketPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Properties": {
+        "Bucket": { "Ref": "StateBucket" },
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "DenyInsecureTransport",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:*",
+              "Resource": [
+                { "Fn::GetAtt": ["StateBucket", "Arn"] },
+                { "Fn::Sub": "${StateBucket.Arn}/*" }
+              ],
+              "Condition": { "Bool": { "aws:SecureTransport": "false" } }
+            }
+          ]
+        }
+      }
+    },
+    "GitHubOidcProvider": {
+      "Type": "AWS::IAM::OIDCProvider",
+      "Condition": "CreateOidcProvider",
+      "Properties": {
+        "Url": "https://token.actions.githubusercontent.com",
+        "ClientIdList": ["sts.amazonaws.com"],
+        "Tags": [
+          { "Key": "project", "Value": { "Ref": "ProjectTag" } },
+          { "Key": "cost_center", "Value": { "Ref": "CostCenterTag" } },
+          { "Key": "owner", "Value": { "Ref": "OwnerTag" } },
+          { "Key": "environment", "Value": { "Ref": "EnvironmentTag" } },
+          { "Key": "managed_by", "Value": "cloudformation" }
+        ]
+      }
+    },
+    "DeployPolicy": {
+      "Type": "AWS::IAM::ManagedPolicy",
+      "Properties": {
+        "ManagedPolicyName": { "Fn::Sub": "${DeployRoleName}-permissions" },
+        "Description": "What the Terraform stacks need: state bucket access plus the services they create. Scoped by service, not by resource.",
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "StateBucketList",
+              "Effect": "Allow",
+              "Action": ["s3:ListBucket"],
+              "Resource": { "Fn::GetAtt": ["StateBucket", "Arn"] }
+            },
+            {
+              "Sid": "StateObjects",
+              "Effect": "Allow",
+              "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+              "Resource": { "Fn::Sub": "${StateBucket.Arn}/*" }
+            },
+            {
+              "Sid": "ProvisionInfrastructure",
+              "Effect": "Allow",
+              "Action": [
+                "ec2:*",
+                "eks:*",
+                "rds:*",
+                "elasticache:*",
+                "secretsmanager:*",
+                "kms:*",
+                "logs:*",
+                "cloudwatch:*",
+                "sns:*",
+                "acm:*",
+                "route53:*",
+                "ecr:*",
+                "ssm:GetParameter",
+                "ssm:GetParameters",
+                "ssm:DescribeParameters",
+                "tag:GetResources"
+              ],
+              "Resource": "*"
+            },
+            {
+              "Sid": "ManageIamForInfrastructure",
+              "Effect": "Allow",
+              "Action": [
+                "iam:*Role*",
+                "iam:*Policy*",
+                "iam:*InstanceProfile*",
+                "iam:*OpenIDConnectProvider*",
+                "iam:CreateServiceLinkedRole",
+                "iam:DeleteServiceLinkedRole",
+                "iam:GetServiceLinkedRoleDeletionStatus"
+              ],
+              "Resource": "*"
+            },
+            {
+              "Sid": "NoUsersOrAccessKeys",
+              "Effect": "Deny",
+              "Action": [
+                "iam:CreateUser",
+                "iam:DeleteUser",
+                "iam:CreateAccessKey",
+                "iam:CreateLoginProfile",
+                "iam:UpdateLoginProfile",
+                "iam:AttachUserPolicy",
+                "iam:PutUserPolicy",
+                "iam:AddUserToGroup",
+                "iam:AttachGroupPolicy",
+                "iam:PutGroupPolicy",
+                "iam:CreateSAMLProvider"
+              ],
+              "Resource": "*"
+            },
+            {
+              "Sid": "ProtectOwnRoleAndPolicy",
+              "Effect": "Deny",
+              "Action": [
+                "iam:AttachRolePolicy",
+                "iam:DetachRolePolicy",
+                "iam:PutRolePolicy",
+                "iam:DeleteRolePolicy",
+                "iam:UpdateAssumeRolePolicy",
+                "iam:DeleteRole",
+                "iam:PutRolePermissionsBoundary",
+                "iam:DeleteRolePermissionsBoundary",
+                "iam:CreatePolicyVersion",
+                "iam:SetDefaultPolicyVersion",
+                "iam:DeletePolicyVersion",
+                "iam:DeletePolicy"
+              ],
+              "Resource": [
+                { "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${DeployRoleName}" },
+                { "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${DeployRoleName}-permissions" }
+              ]
+            },
+            {
+              "Sid": "ProtectStateBucket",
+              "Effect": "Deny",
+              "Action": [
+                "s3:DeleteBucket",
+                "s3:PutBucketPolicy",
+                "s3:DeleteBucketPolicy",
+                "s3:PutBucketVersioning",
+                "s3:PutEncryptionConfiguration",
+                "s3:PutLifecycleConfiguration"
+              ],
+              "Resource": { "Fn::GetAtt": ["StateBucket", "Arn"] }
+            }
+          ]
+        }
+      }
+    },
+    "DeployRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": { "Ref": "DeployRoleName" },
+        "Description": "Runs terraform plan and apply for the platform stacks.",
+        "MaxSessionDuration": 7200,
+        "ManagedPolicyArns": [{ "Ref": "DeployPolicy" }],
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Fn::If": [
+                "UseGitHub",
+                {
+                  "Sid": "GitHubApprovedEnvironment",
+                  "Effect": "Allow",
+                  "Principal": {
+                    "Federated": {
+                      "Fn::If": [
+                        "CreateOidcProvider",
+                        { "Ref": "GitHubOidcProvider" },
+                        { "Ref": "GitHubOidcProviderArn" }
+                      ]
+                    }
+                  },
+                  "Action": "sts:AssumeRoleWithWebIdentity",
+                  "Condition": {
+                    "StringEquals": {
+                      "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                      "token.actions.githubusercontent.com:sub": {
+                        "Fn::Sub": "repo:${GitHubRepository}:environment:${GitHubEnvironment}"
+                      }
+                    }
+                  }
+                },
+                { "Ref": "AWS::NoValue" }
+              ]
+            },
+            {
+              "Fn::If": [
+                "UseTrustedPrincipal",
+                {
+                  "Sid": "TrustedPrincipal",
+                  "Effect": "Allow",
+                  "Principal": { "AWS": { "Ref": "TrustedPrincipalArn" } },
+                  "Action": "sts:AssumeRole"
+                },
+                { "Ref": "AWS::NoValue" }
+              ]
+            }
+          ]
+        },
+        "Tags": [
+          { "Key": "project", "Value": { "Ref": "ProjectTag" } },
+          { "Key": "cost_center", "Value": { "Ref": "CostCenterTag" } },
+          { "Key": "owner", "Value": { "Ref": "OwnerTag" } },
+          { "Key": "environment", "Value": { "Ref": "EnvironmentTag" } },
+          { "Key": "managed_by", "Value": "cloudformation" },
+          { "Key": "purpose", "Value": "terraform-deploy" }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "StateBucketName": {
+      "Description": "Bucket for the Terraform remote state.",
+      "Value": { "Ref": "StateBucket" }
+    },
+    "DeployRoleArn": {
+      "Description": "Role to assume for terraform plan and apply (the GitHub variable for the apply workflow).",
+      "Value": { "Fn::GetAtt": ["DeployRole", "Arn"] }
+    },
+    "GitHubOidcProviderArn": {
+      "Condition": "UseGitHub",
+      "Description": "OIDC provider trusted by the deploy role.",
+      "Value": {
+        "Fn::If": [
+          "CreateOidcProvider",
+          { "Ref": "GitHubOidcProvider" },
+          { "Ref": "GitHubOidcProviderArn" }
+        ]
+      }
+    },
+    "TerraformInitCommand": {
+      "Description": "Backend settings for a stack; replace STACK with the tenant name and the state file name.",
+      "Value": {
+        "Fn::Sub": "terraform init -backend-config=\"bucket=${StateBucket}\" -backend-config=\"region=${AWS::Region}\" -backend-config=\"use_lockfile=true\" -backend-config=\"encrypt=true\" -backend-config=\"key=STACK/provider-aws.tfstate\""
+      }
+    }
+  }
+}

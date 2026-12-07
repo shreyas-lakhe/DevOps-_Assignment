@@ -44,23 +44,18 @@ provider "helm" {
 locals {
   charts = {
     argocd           = { repo = "https://argoproj.github.io/argo-helm", chart = "argo-cd", ns = "argocd" }
-    argo-rollouts    = { repo = "https://argoproj.github.io/argo-helm", chart = "argo-rollouts", ns = "argo-rollouts" }
     keda             = { repo = "https://kedacore.github.io/charts", chart = "keda", ns = "keda" }
     external-secrets = { repo = "https://charts.external-secrets.io", chart = "external-secrets", ns = "external-secrets" }
     kyverno          = { repo = "https://kyverno.github.io/kyverno", chart = "kyverno", ns = "kyverno" }
     monitoring       = { repo = "https://prometheus-community.github.io/helm-charts", chart = "kube-prometheus-stack", ns = "monitoring" }
   }
 
-  # ASSUMPTION: chart value names for Rollouts metrics; verify on first apply.
+  # ASSUMPTION: chart value names; verify on first apply.
   chart_settings = {
     monitoring = {
       "prometheus.prometheusSpec.serviceMonitorSelectorNilUsesHelmValues" = "false"
       "prometheus.prometheusSpec.podMonitorSelectorNilUsesHelmValues"     = "false"
       "prometheus.prometheusSpec.ruleSelectorNilUsesHelmValues"           = "false"
-    }
-    argo-rollouts = {
-      "controller.metrics.enabled"                = "true"
-      "controller.metrics.serviceMonitor.enabled" = "true"
     }
   }
 

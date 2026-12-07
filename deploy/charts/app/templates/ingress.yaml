@@ -28,7 +28,7 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: {{ .Release.Name }}-api-stable
+                name: {{ .Release.Name }}-api
                 port:
                   name: http
 {{- end }}
