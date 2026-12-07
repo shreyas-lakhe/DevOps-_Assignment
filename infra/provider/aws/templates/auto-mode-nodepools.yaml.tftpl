@@ -4,6 +4,8 @@ metadata:
   name: app
 spec:
   role: ${node_role}
+  # ASSUMPTION: Auto Mode does not apply provider default tags to the nodes it launches, so tag them here.
+  tags: ${jsonencode(tags)}
   # Large private subnets, not the control-plane subnets.
   subnetSelectorTerms:
     - tags:
@@ -88,6 +90,8 @@ metadata:
   name: alb
 spec:
   scheme: internet-facing
+  # ASSUMPTION: tags is a list of key and value pairs; they are applied to the ALB.
+  tags: ${jsonencode([for k, v in tags : { key = k, value = v }])}
 ---
 apiVersion: networking.k8s.io/v1
 kind: IngressClass

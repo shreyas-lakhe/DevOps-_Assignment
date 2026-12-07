@@ -25,9 +25,6 @@ ingress:
   host: ""
   certificateArn: ""
 
-prometheus:
-  address: http://monitoring-kube-prometheus-prometheus.monitoring.svc:9090
-
 api:
   port: 8080
   minReplicas: 3
@@ -40,15 +37,13 @@ api:
   terminationGracePeriodSeconds: 60
   preStopSleepSeconds: 15
   pdbMaxUnavailable: 1
-  # Replica-based canary; weights are approximate until a traffic router is added.
-  canary:
-    steps:
-      - setWeight: 5
-      - pause: { duration: 3m }
-      - setWeight: 25
-      - pause: { duration: 3m }
-      - setWeight: 50
-      - pause: { duration: 3m }
+  # Rolling update: new pods are added first (surge) and old ones are removed only after the new ones are ready.
+  rollout:
+    maxSurge: 25%
+    maxUnavailable: 0
+    minReadySeconds: 60
+    # The app migrates on startup (up to 5 minutes), so allow for that.
+    progressDeadlineSeconds: 600
 
 worker:
   minReplicas: 2
@@ -73,14 +68,3 @@ worker:
 migration:
   enabled: true
   timeoutSeconds: 900
-
-# ASSUMPTION: standard metric names; verify against the app's /metrics.
-analysis:
-  errorRateMax: "0.01"
-  p95LatencySecondsMax: "0.4"
-  errorRateQuery: |
-    sum(rate(http_requests_total{namespace="NAMESPACE",pod=~".*-{{args.canary-hash}}-.*",status=~"5.."}[2m]))
-    /
-    sum(rate(http_requests_total{namespace="NAMESPACE",pod=~".*-{{args.canary-hash}}-.*"}[2m]))
-  p95LatencyQuery: |
-    histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{namespace="NAMESPACE",pod=~".*-{{args.canary-hash}}-.*"}[2m])))

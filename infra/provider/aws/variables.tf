@@ -82,9 +82,22 @@ variable "alb_dns_name" {
   description = "DNS name of the ALB created by the Ingress. Set after the first apply to create the alias record."
 }
 
+variable "project" {
+  type        = string
+  default     = "devops-assignment"
+  description = "Value of the project tag on every resource."
+}
+
 variable "tags" {
-  type    = map(string)
-  default = {}
+  type        = map(string)
+  default     = {}
+  nullable    = false
+  description = "Tags for this stack, set under infra.tags in the tenant file. cost_center, owner and environment are required; others are allowed."
+
+  validation {
+    condition     = alltrue([for k in ["cost_center", "owner", "environment"] : try(length(var.tags[k]) > 0, false)])
+    error_message = "tags must include non-empty cost_center, owner and environment."
+  }
 }
 
 # Managed Argo CD (EKS capability). Needs IAM Identity Center in the account.

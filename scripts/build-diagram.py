@@ -123,7 +123,7 @@ band(30, 420, 1140, 110, "APPLICATION (Kubernetes: EKS Auto Mode or kind)")
 node(60, 444, 190, 66, "KEDA", "queue depth and CPU", "platform")
 node(330, 444, 210, 66, "Worker", "rolling, 90 s drain", "app")
 node(640, 444, 160, 66, "Redis queue", "ElastiCache, noeviction", "data")
-node(900, 444, 190, 66, "API (Argo Rollout)", "canary 5, 25, 50, 100%", "app")
+node(900, 444, 190, 66, "API (Deployment)", "rolling, surge 25%, 0 down", "app")
 
 band(30, 538, 1140, 100, "DATA AND MIGRATIONS")
 node(60, 562, 190, 66, "Migration job", "pre-sync, expand-only", "app")
@@ -131,7 +131,7 @@ node(330, 562, 760, 66, "PostgreSQL (RDS, Multi-AZ)", "automated backups, point-
 
 band(30, 646, 1140, 80, "PLATFORM LAYER (same on AWS and kind)")
 for i, (t, s) in enumerate([
-    ("Argo Rollouts", "canary and analysis"),
+    ("Argo CD", "GitOps sync, self-heal"),
     ("Kyverno", "admits signed images only"),
     ("External Secrets", "Pod Identity, no keys"),
     ("Prometheus", "per-tenant SLO burn rates"),

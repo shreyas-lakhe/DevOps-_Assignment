@@ -30,6 +30,9 @@ for f in tenants/*.yaml; do
     alb=$(yq '.infra.albDnsName // ""' "$f")
     [[ -z "$domain" && -z "$zone" ]] || [[ -n "$domain" && -n "$zone" ]] || fail "$f: infra.domainName and infra.hostedZoneId go together"
     [[ -z "$alb" || -n "$domain" ]] || fail "$f: infra.albDnsName needs infra.domainName and infra.hostedZoneId"
+    for tag in cost_center owner environment; do
+      [[ -n "$(yq ".infra.tags.$tag // \"\"" "$f")" ]] || fail "$f: infra.tags.$tag is required"
+    done
   fi
   case "$residency" in
     eu) [[ "$region" == eu-* || "$region" == europe-* || "$region" == *europe ]] \

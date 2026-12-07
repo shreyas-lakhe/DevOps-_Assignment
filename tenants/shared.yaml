@@ -8,3 +8,7 @@ dedicated: false
 # Presence of infra creates an AWS stack for this tenant (see scripts/tenant-tfvars.sh).
 infra:
   apiAllowedCidrs: ["203.0.113.0/24"] # replace with the real egress range before applying
+  tags:
+    cost_center: "REPLACE-ME" # replace with your cost center code
+    owner: "REPLACE-ME" # team or person accountable for the stack
+    environment: production

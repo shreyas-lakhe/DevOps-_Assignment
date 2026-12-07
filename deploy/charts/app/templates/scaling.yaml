@@ -4,8 +4,6 @@ metadata:
   name: {{ .Release.Name }}-api
 spec:
   scaleTargetRef:
-    apiVersion: argoproj.io/v1alpha1
-    kind: Rollout
     name: {{ .Release.Name }}-api
   minReplicaCount: {{ .Values.api.minReplicas }}
   maxReplicaCount: {{ .Values.api.maxReplicas }}

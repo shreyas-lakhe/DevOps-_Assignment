@@ -16,8 +16,29 @@ variable "bucket_name" {
   description = "Globally unique state bucket name."
 }
 
+variable "project" {
+  type        = string
+  default     = "devops-assignment"
+  description = "Value of the project tag on every resource."
+}
+
+variable "tags" {
+  type        = map(string)
+  default     = {}
+  nullable    = false
+  description = "Extra tags (cost_center, owner, environment) for every resource of the bootstrap stack."
+}
+
 provider "aws" {
   region = var.region
+
+  default_tags {
+    tags = merge(var.tags, {
+      project    = var.project
+      stack      = "bootstrap"
+      managed_by = "opentofu"
+    })
+  }
 }
 
 resource "aws_s3_bucket" "state" {

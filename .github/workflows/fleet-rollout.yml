@@ -71,12 +71,17 @@ jobs:
           curl -fsSL -o argocd https://github.com/argoproj/argo-cd/releases/latest/download/argocd-linux-amd64
           chmod +x argocd && sudo mv argocd /usr/local/bin/
 
-      # Argo Rollouts analysis inside each cluster performs the automatic rollback;
-      # here we only wait for health and re-check the SLO before moving on.
+      # The Deployment rolls pods gradually and stalls (old pods keep serving) if new pods are not ready.
+      # Here we wait for health, let metrics settle, check the SLO, and revert the ring on failure.
       - name: Wait for ring health
         run: argocd app wait -l release=ring${{ matrix.ring }} --health --sync --timeout 1800 --grpc-web
 
+      - name: Soak
+        run: sleep 300
+
       - name: SLO check
+        env:
+          WINDOW: 5m
         run: |
           # Application name equals its namespace (app-<tenant>).
           for ns in $(argocd app list -l release=ring${{ matrix.ring }} -o name --grpc-web | sed 's/^argocd\///'); do

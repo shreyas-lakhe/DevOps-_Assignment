@@ -28,6 +28,7 @@ output "auto_mode_manifests" {
   value = templatefile("${path.module}/templates/auto-mode-nodepools.yaml.tftpl", {
     node_role     = module.eks.node_iam_role_name
     cluster_sg_id = module.eks.cluster_primary_security_group_id
+    tags          = local.resource_tags
   })
 }
 

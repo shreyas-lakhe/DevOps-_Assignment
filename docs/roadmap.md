@@ -12,7 +12,7 @@ Everything below is a plan. Status of the repository today is in the README.
 
 ## Days 31-60: tenants and operations
 
-- Add Gateway API traffic routing so canary weights are exact at low replica counts.
+- Add a canary stage (Argo Rollouts with Gateway API traffic routing) so each step is gated on metrics inside a cluster.
 - Onboard the first dedicated tenants in ring1 from a single reviewed change; measure time to ready.
 - Automate registering a tenant cluster in Argo CD as part of the stack apply.
 - Verify the public endpoint on a real cluster (ACM discovery, Auto Mode annotations) and automate the Route 53 alias step so `albDnsName` need not be added by hand.

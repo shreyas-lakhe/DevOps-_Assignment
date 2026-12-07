@@ -19,7 +19,7 @@ region="$(jq -r .region "$vars")"
 stack="$(jq -r .name "$vars")"
 
 echo "1/5 State bucket and CI roles"
-(cd infra/bootstrap/state && terraform init && terraform apply -var "region=$region" -var "bucket_name=$bucket" -var "github_repository=$repo")
+(cd infra/bootstrap/state && terraform init && terraform apply -var "region=$region" -var "bucket_name=$bucket" -var "github_repository=$repo" -var "tags=$(jq -c '.tags // {}' "$vars")")
 
 echo "2/5 Provider stack $stack"
 cd infra/provider/aws
@@ -32,7 +32,7 @@ echo "3/5 Kubeconfig and Auto Mode node pools"
 eval "$(terraform output -raw kubeconfig_command)"
 terraform output -raw auto_mode_manifests | kubectl apply -f -
 
-echo "4/5 Platform (Argo CD, Rollouts, KEDA, External Secrets, Kyverno, Prometheus)"
+echo "4/5 Platform (Argo CD, KEDA, External Secrets, Kyverno, Prometheus)"
 cd "$root/infra/platform"
 terraform init
 terraform apply -var "kubeconfig_path=$HOME/.kube/config"

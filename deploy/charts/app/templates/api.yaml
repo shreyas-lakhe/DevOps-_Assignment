@@ -1,30 +1,23 @@
-apiVersion: argoproj.io/v1alpha1
-kind: Rollout
+apiVersion: apps/v1
+kind: Deployment
 metadata:
   name: {{ .Release.Name }}-api
   labels:
     {{- include "app.labels" . | nindent 4 }}
 spec:
   revisionHistoryLimit: 3
+  # A stuck rollout stops here and the old pods keep serving; the pipeline then reverts the release.
+  progressDeadlineSeconds: {{ .Values.api.rollout.progressDeadlineSeconds }}
+  # A new pod must stay ready this long before the next old pod is removed.
+  minReadySeconds: {{ .Values.api.rollout.minReadySeconds }}
   selector:
     matchLabels:
       {{- include "app.selector" (dict "Release" .Release "Values" .Values "component" "api") | nindent 6 }}
   strategy:
-    canary:
-      stableService: {{ .Release.Name }}-api-stable
-      canaryService: {{ .Release.Name }}-api-canary
-      maxSurge: 25%
-      maxUnavailable: 0
-      analysis:
-        templates:
-          - templateName: {{ .Release.Name }}-api-slo
-        startingStep: 1
-        args:
-          - name: canary-hash
-            valueFrom:
-              podTemplateHashValue: Latest
-      steps:
-        {{- toYaml .Values.api.canary.steps | nindent 8 }}
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: {{ .Values.api.rollout.maxSurge }}
+      maxUnavailable: {{ .Values.api.rollout.maxUnavailable }}
   template:
     metadata:
       labels:
@@ -75,22 +68,7 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ .Release.Name }}-api-stable
-  labels:
-    {{- include "app.labels" . | nindent 4 }}
-    app.kubernetes.io/component: api
-spec:
-  selector:
-    {{- include "app.selector" (dict "Release" .Release "Values" .Values "component" "api") | nindent 4 }}
-  ports:
-    - name: http
-      port: 80
-      targetPort: http
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: {{ .Release.Name }}-api-canary
+  name: {{ .Release.Name }}-api
   labels:
     {{- include "app.labels" . | nindent 4 }}
     app.kubernetes.io/component: api
